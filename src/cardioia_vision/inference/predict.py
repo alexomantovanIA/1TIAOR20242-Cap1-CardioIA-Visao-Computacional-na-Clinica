@@ -15,7 +15,10 @@ from cardioia_vision.inference.grad_cam import generate_grad_cam, overlay_heatma
 def load_model(model_path: Path) -> tf.keras.Model:
     """Carrega um modelo Keras salvo."""
 
-    return tf.keras.models.load_model(model_path)
+    custom_objects = {
+        "preprocess_input": tf.keras.applications.vgg16.preprocess_input,
+    }
+    return tf.keras.models.load_model(model_path, custom_objects=custom_objects)
 
 
 def prepare_image(
@@ -37,7 +40,7 @@ def prepare_image(
     base_image = img_array.astype(np.uint8)
 
     if for_vgg16:
-        processed = tf.keras.applications.vgg16.preprocess_input(img_array.copy())
+        processed = img_array
     else:
         processed = img_array / 255.0
 

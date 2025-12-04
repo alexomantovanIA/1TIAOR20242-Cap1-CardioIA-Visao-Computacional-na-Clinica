@@ -1,32 +1,102 @@
 """Implementação de Grad-CAM para explicabilidade."""
 from __future__ import annotations
 
-from typing import Tuple
+from typing import Dict
 
 import cv2
 import numpy as np
 import tensorflow as tf
 
+_GRAD_MODEL_CACHE: Dict[tuple[int, str], tf.keras.Model] = {}
+
+
+def _call_layer(layer: tf.keras.layers.Layer, inputs: tf.Tensor) -> tf.Tensor:
+    """Executa a camada garantindo que `training=False` quando suportado."""
+
+    try:
+        return layer(inputs, training=False)
+    except TypeError:
+        return layer(inputs)
+
+
+def _apply_submodel(
+    submodel: tf.keras.Model, tensor: tf.Tensor, target_layer_name: str, state: dict
+) -> tf.Tensor:
+    """Aplica recursivamente camadas internas de um submodelo."""
+
+    for sub_layer in submodel.layers:
+        if isinstance(sub_layer, tf.keras.layers.InputLayer):
+            continue
+        if isinstance(sub_layer, tf.keras.Model):
+            tensor = _apply_submodel(sub_layer, tensor, target_layer_name, state)
+            continue
+        tensor = _call_layer(sub_layer, tensor)
+        if sub_layer.name == target_layer_name:
+            state["target"] = tensor
+    return tensor
+
+
+def _build_gradcam_model(model: tf.keras.Model, target_layer_name: str) -> tf.keras.Model:
+    """Reconstrói grafo até a camada desejada, mesmo dentro de submodelos."""
+
+    inputs = tf.keras.Input(shape=model.input_shape[1:])
+    state: Dict[str, tf.Tensor] = {"target": None}
+
+    def _apply_layer(layer: tf.keras.layers.Layer, tensor: tf.Tensor) -> tf.Tensor:
+        if isinstance(layer, tf.keras.layers.InputLayer):
+            return tensor
+        if isinstance(layer, tf.keras.Model):
+            return _apply_submodel(layer, tensor, target_layer_name, state)
+        new_tensor = _call_layer(layer, tensor)
+        if layer.name == target_layer_name:
+            state["target"] = new_tensor
+        return new_tensor
+
+    output_tensor = inputs
+    for top_layer in model.layers:
+        if isinstance(top_layer, tf.keras.layers.InputLayer):
+            continue
+        output_tensor = _apply_layer(top_layer, output_tensor)
+
+    target_tensor = state["target"]
+    if target_tensor is None:
+        raise ValueError(f"No such layer: {target_layer_name}")
+
+    grad_model = tf.keras.Model(inputs=inputs, outputs=[target_tensor, output_tensor])
+    return grad_model
+
+
+def _get_grad_model(model: tf.keras.Model, target_layer_name: str) -> tf.keras.Model:
+    key = (id(model), target_layer_name)
+    cached = _GRAD_MODEL_CACHE.get(key)
+    if cached is None:
+        cached = _build_gradcam_model(model, target_layer_name)
+        _GRAD_MODEL_CACHE[key] = cached
+    return cached
+
+
+def _get_layer_recursive(model: tf.keras.Model, layer_name: str) -> tf.keras.layers.Layer:
+    """Busca camada por nome incluindo submodelos."""
+
+    try:
+        return model.get_layer(layer_name)
+    except ValueError:
+        for layer in getattr(model, "layers", []):
+            if isinstance(layer, tf.keras.Model):
+                try:
+                    return _get_layer_recursive(layer, layer_name)
+                except ValueError:
+                    continue
+    raise ValueError(f"No such layer: {layer_name}")
+
 
 def generate_grad_cam(
     model: tf.keras.Model, img_array: np.ndarray, last_conv_layer_name: str
 ) -> np.ndarray:
-    """Gera heatmap Grad-CAM para a classe positiva (label 1).
+    """Gera heatmap Grad-CAM para a classe positiva (label 1)."""
 
-    Parâmetros
-    ----------
-    model : tf.keras.Model
-        Modelo já treinado.
-    img_array : np.ndarray
-        Array da imagem pré-processada com shape (1, H, W, C).
-    last_conv_layer_name : str
-        Nome da última camada convolucional para extrair os gradientes.
-    """
-
-    grad_model = tf.keras.Model(
-        inputs=model.inputs,
-        outputs=[model.get_layer(last_conv_layer_name).output, model.output],
-    )
+    _ = _get_layer_recursive(model, last_conv_layer_name)
+    grad_model = _get_grad_model(model, last_conv_layer_name)
 
     with tf.GradientTape() as tape:
         conv_outputs, predictions = grad_model(img_array)
