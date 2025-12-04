@@ -1,0 +1,1 @@
+# 1TIAOR20242-Cap1-CardioIA-Vis-o-Computacional-na-Cl-nica
