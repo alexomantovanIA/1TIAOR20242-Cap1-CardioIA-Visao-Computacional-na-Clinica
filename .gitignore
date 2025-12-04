@@ -1,0 +1,34 @@
+# Dados brutos e artefatos grandes gerados em notebooks
+data/raw/
+data/processed/
+notebooks/.ipynb_checkpoints/
+
+# Saídas locais e caches comuns de Python
+__pycache__/
+*.py[cod]
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.venv/
+.env
+.env.*
+
+# Artefatos de modelos e logs de treino
+models/**/*.keras
+models/**/*.h5
+models/**/*.tflite
+models/**/*.onnx
+models/**/*.ckpt
+models/**/*.pt
+models/**/*.pth
+models/**/*.pb
+models/**/*.joblib
+models/**/*.pkl
+models/**/*.sav
+models/**/checkpoint
+*.log
+
+# Outros arquivos temporários
+.DS_Store
+Thumbs.db
+*.swp
